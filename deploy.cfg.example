@@ -21,7 +21,8 @@
                 "sudo service faucet-discord stop"
             ],
             "postDeployActions": [
-                "sudo chown -R faucet /home/veil-discord-faucet/",
+                "sudo chown -R faucet /home/faucet/veil-discord-faucet/",
+                "sudo chmod +x /home/faucet/veil-discord-faucet/veilfaucet",
                 "sudo service faucet-discord start"                
             ]
         }

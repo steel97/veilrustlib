@@ -18,6 +18,7 @@ use serenity::utils::CreateQuickModal;
 use crate::config::Config;
 use crate::db::Queue;
 use crate::error::FaucetError;
+use crate::log::{log_error, log_warn};
 use crate::util::{format_wait, unix_timestamp};
 
 /// Command name, matching the Dart bot so existing users see no change.
@@ -103,12 +104,12 @@ pub async fn handle(
             Ok(size) => format!("You successfully added to queue! Queue size: {size}"),
             // The request is queued either way; only the count is unknown.
             Err(error) => {
-                eprintln!("Could not read the queue size: {error}");
+                log_warn!("Could not read the queue size: {error}");
                 "You successfully added to queue!".to_string()
             }
         },
         Err(error) => {
-            eprintln!("Could not queue a request for user {user_id}: {error}");
+            log_error!("Could not queue a request for user {user_id}: {error}");
             "Failed to add user to queue!".to_string()
         }
     };

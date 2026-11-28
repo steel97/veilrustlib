@@ -8,6 +8,7 @@ use std::time::Duration;
 use serenity::model::id::{ChannelId, GuildId};
 
 use crate::error::FaucetError;
+use crate::log::{log_info, log_warn};
 
 /// Path to the `.env` file, matching the Dart bot's `dotenv` default.
 pub const ENV_PATH: &str = ".env";
@@ -67,7 +68,7 @@ impl Config {
     /// Call [`load_dotenv`] first to populate it from `.env`.
     pub fn from_env() -> Result<Self, FaucetError> {
         let timestamp_limit = optional_u64("FAUCET_TIMESTAMP_LIMIT")?.unwrap_or_else(|| {
-            eprintln!(
+            log_warn!(
                 "FAUCET_TIMESTAMP_LIMIT is not set; defaulting to {DEFAULT_TIMESTAMP_LIMIT} seconds"
             );
             DEFAULT_TIMESTAMP_LIMIT
@@ -93,7 +94,7 @@ impl Config {
         // very large recipient count makes a transaction the network will reject
         // on size alone. Warn rather than refuse: the operator may know better.
         if payouts_per_cycle > 32 {
-            eprintln!(
+            log_warn!(
                 "FAUCET_PAYOUTS_PER_CYCLE is {payouts_per_cycle}; a transaction with that many \
                  outputs may be rejected as oversized"
             );
@@ -176,11 +177,11 @@ pub fn load_dotenv() {
     let content = match std::fs::read_to_string(ENV_PATH) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            println!("No {ENV_PATH} file found; reading configuration from the environment");
+            log_info!("No {ENV_PATH} file found; reading configuration from the environment");
             return;
         }
         Err(error) => {
-            eprintln!("Could not read {ENV_PATH}: {error}");
+            log_warn!("Could not read {ENV_PATH}: {error}");
             return;
         }
     };
@@ -197,7 +198,7 @@ pub fn load_dotenv() {
         loaded += 1;
     }
 
-    println!("Loaded {loaded} setting(s) from {ENV_PATH}");
+    log_info!("Loaded {loaded} setting(s) from {ENV_PATH}");
 }
 
 /// Read a variable, treating an empty value as absent.

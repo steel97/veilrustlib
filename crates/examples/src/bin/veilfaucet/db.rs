@@ -23,6 +23,7 @@
 use turso::{Builder, Connection};
 
 use crate::error::FaucetError;
+use crate::log::log_warn;
 
 /// Database path, matching `db.dart`'s `dbPath`.
 pub const DB_PATH: &str = "./db.sqlite";
@@ -169,7 +170,7 @@ impl Queue {
             let Some(address) = value_as_text(&row.get_value(1)?) else {
                 // A row with no address cannot be paid. Leave it queued rather
                 // than silently dropping it, so it stays visible.
-                eprintln!("Queue row {id} has no address; skipping it");
+                log_warn!("Queue row {id} has no address; skipping it");
                 continue;
             };
 

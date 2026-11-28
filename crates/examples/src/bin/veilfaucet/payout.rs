@@ -33,6 +33,7 @@ use veilrustlib::VeilError;
 
 use crate::config::Config;
 use crate::error::FaucetError;
+use crate::log::{log_info, log_warn};
 
 /// Cache file for the wallet's scanned UTXOs.
 ///
@@ -132,7 +133,7 @@ impl PayoutWallet {
 
         let (store, recreated) = RedbStore::open_or_recreate(CACHE_PATH)?;
         if recreated {
-            println!("The scan cache was unreadable and has been recreated");
+            log_warn!("The scan cache was unreadable and has been recreated");
         }
 
         let builder = TransactionBuilder::new(TransactionBuilderConfig {
@@ -224,7 +225,7 @@ impl PayoutWallet {
                     // The address passed validation when it was queued, so this
                     // is unexpected; retire the row rather than retry it every
                     // cycle.
-                    eprintln!(
+                    log_warn!(
                         "Queue row {} has an unpayable address, retiring it: {error}",
                         request.id
                     );
@@ -285,7 +286,7 @@ impl PayoutWallet {
             Err(error) => return Err(error.into()),
         };
 
-        println!(
+        log_info!(
             "Built a payout of {} VEIL to {} recipient(s), fee {} VEIL, spending {} of {} UTXOs",
             satoshis_to_veil(total_out),
             recipients.len(),

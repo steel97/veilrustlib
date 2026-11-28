@@ -88,6 +88,7 @@ mod config;
 mod db;
 mod dotenv;
 mod error;
+mod log;
 mod payout;
 mod util;
 
@@ -106,6 +107,7 @@ use veilrustlib::utils::satoshis_to_veil;
 use crate::config::Config;
 use crate::db::Queue;
 use crate::error::FaucetError;
+use crate::log::{log_error, log_info, log_warn};
 use crate::payout::{PayoutOutcome, PayoutWallet};
 
 const RULE: &str = "----------------------------------------";
@@ -119,7 +121,7 @@ struct Handler {
 #[async_trait]
 impl EventHandler for Handler {
     async fn ready(&self, ctx: Context, ready: Ready) {
-        println!("Connected to Discord as {}", ready.user.name);
+        log_info!("Connected to Discord as {}", ready.user.name);
 
         // Register the command on the configured guild. A guild command appears
         // immediately, where a global one can take an hour to propagate.
@@ -129,12 +131,16 @@ impl EventHandler for Handler {
             .set_commands(&ctx.http, vec![command::definition()])
             .await
         {
-            Ok(_) => println!("Registered /{} in guild {guild}", command::COMMAND_NAME),
-            Err(error) => eprintln!(
-                "Could not register /{} in guild {guild}: {error}\n\
-                 Check that the bot is in that server and DISCORD_SERVER_ID is correct.",
-                command::COMMAND_NAME
-            ),
+            Ok(_) => log_info!("Registered /{} in guild {guild}", command::COMMAND_NAME),
+            Err(error) => {
+                log_error!(
+                    "Could not register /{} in guild {guild}: {error}",
+                    command::COMMAND_NAME
+                );
+                log_error!(
+                    "Check that the bot is in that server and DISCORD_SERVER_ID is correct."
+                );
+            }
         }
     }
 
@@ -150,22 +156,44 @@ impl EventHandler for Handler {
         // One user's failed command must not take the bot down, so the error is
         // logged and the loop continues.
         if let Err(error) = command::handle(&ctx, &command, &self.config, &self.queue).await {
-            eprintln!("/{} failed: {error}", command::COMMAND_NAME);
+            log_error!("/{} failed: {error}", command::COMMAND_NAME);
         }
     }
 }
 
 #[tokio::main]
 async fn main() {
+    install_panic_hook();
+
     if let Err(error) = run().await {
-        eprintln!("Error: {error}");
+        log_error!("Error: {error}");
         std::process::exit(1);
     }
 }
 
+/// Route panic messages to the log.
+///
+/// The systemd unit discards stderr, so without this a panic would leave only a
+/// silent restart and no explanation in the journal.
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|panic| {
+        let message = panic
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_string())
+            .or_else(|| panic.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic payload".to_string());
+
+        match panic.location() {
+            Some(location) => log_error!("Panic at {location}: {message}"),
+            None => log_error!("Panic: {message}"),
+        }
+    }));
+}
+
 async fn run() -> Result<(), FaucetError> {
-    println!("Veil faucet");
-    println!("{RULE}\n");
+    log_info!("Veil faucet");
+    log_info!("{RULE}");
 
     // ------------------------------------------------------------------
     // 1. Configuration
@@ -174,54 +202,64 @@ async fn run() -> Result<(), FaucetError> {
 
     let config = Arc::new(Config::from_env()?);
 
-    println!("Payout:  {} VEIL per user", satoshis_to_veil(config.payout_amount));
-    println!("Batch:   up to {} user(s) per transaction", config.payouts_per_cycle);
-    println!("Cycle:   every {} seconds", config.payouts_delay.as_secs());
-    println!("Cooloff: {} seconds per user", config.timestamp_limit.as_secs());
-    println!();
+    log_info!(
+        "Payout:  {} VEIL per user",
+        satoshis_to_veil(config.payout_amount)
+    );
+    log_info!(
+        "Batch:   up to {} user(s) per transaction",
+        config.payouts_per_cycle
+    );
+    log_info!("Cycle:   every {} seconds", config.payouts_delay.as_secs());
+    log_info!(
+        "Cooloff: {} seconds per user",
+        config.timestamp_limit.as_secs()
+    );
 
     // ------------------------------------------------------------------
     // 2. Queue database
     // ------------------------------------------------------------------
     let queue = Arc::new(Queue::open(db::DB_PATH).await?);
 
-    println!("Queue:   {} ({} pending)", db::DB_PATH, queue.pending_count().await?);
+    log_info!(
+        "Queue:   {} ({} pending)",
+        db::DB_PATH,
+        queue.pending_count().await?
+    );
 
     // ------------------------------------------------------------------
     // 3. Wallet and node
     // ------------------------------------------------------------------
     let wallet = Arc::new(PayoutWallet::open(&config)?);
 
-    println!("Node:    {}", wallet.node_url());
-    println!("Cache:   {}", wallet.cache_path().display());
-    println!("Address: {}", wallet.address());
+    log_info!("Node:    {}", wallet.node_url());
+    log_info!("Cache:   {}", wallet.cache_path().display());
+    log_info!("Address: {}", wallet.address());
 
     // Scan once up front, so an unfunded or unreachable faucet is obvious now
     // rather than after the first cycle.
     match wallet.report_balance().await {
         Ok((balance, spendable)) => {
-            println!(
+            log_info!(
                 "Balance: {} VEIL ({} VEIL spendable)",
                 satoshis_to_veil(balance),
                 satoshis_to_veil(spendable)
             );
 
             if spendable < config.payout_amount {
-                println!(
-                    "\nWarning: the spendable balance is below one payout of {} VEIL.\n\
-                     Fund the address above before requests start arriving.",
+                log_warn!(
+                    "The spendable balance is below one payout of {} VEIL.",
                     satoshis_to_veil(config.payout_amount)
                 );
+                log_warn!("Fund the address above before requests start arriving.");
             }
         }
         Err(error) => {
             // A node that is down now may be up by the first payout cycle, so
             // this is a warning rather than a failure to start.
-            eprintln!("\nWarning: could not read the balance: {error}");
+            log_warn!("Could not read the balance: {error}");
         }
     }
-
-    println!();
 
     // ------------------------------------------------------------------
     // 4. Discord client
@@ -248,13 +286,13 @@ async fn run() -> Result<(), FaucetError> {
         http,
     ));
 
-    println!("Starting the gateway and the payout loop...\n");
+    log_info!("Starting the gateway and the payout loop...");
 
     // Stop cleanly on Ctrl-C, so the shard closes its session rather than
     // timing out.
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
-            println!("\nShutting down...");
+            log_info!("Shutting down...");
             shard_manager.shutdown_all().await;
         }
     });
@@ -277,14 +315,17 @@ async fn run_payout_loop(
     wallet: Arc<PayoutWallet>,
     http: Arc<serenity::http::Http>,
 ) {
-    println!("Running the payout cycle every {} seconds", config.payouts_delay.as_secs());
+    log_info!(
+        "Running the payout cycle every {} seconds",
+        config.payouts_delay.as_secs()
+    );
 
     loop {
         if let Err(error) = run_payout_cycle(&config, &queue, &wallet, &http).await {
-            eprintln!("Payout cycle failed: {error}");
+            log_error!("Payout cycle failed: {error}");
 
             if error.is_fatal() {
-                eprintln!("This error is not recoverable; the payout loop is stopping.");
+                log_error!("This error is not recoverable; the payout loop is stopping.");
                 return;
             }
         }
@@ -315,7 +356,7 @@ async fn run_payout_cycle(
             recipients,
             fee,
         } => {
-            println!(
+            log_info!(
                 "Made payout, txid = {txid}, count = {recipients}, fee = {} VEIL",
                 satoshis_to_veil(fee)
             );
@@ -331,7 +372,7 @@ async fn run_payout_cycle(
         PayoutOutcome::AllAddressesInvalid { rejected_ids } => {
             // Retire the rows so one unpayable address cannot stall the queue.
             queue.mark_used(&rejected_ids).await?;
-            eprintln!(
+            log_warn!(
                 "Retired {} queue row(s) with unpayable addresses",
                 rejected_ids.len()
             );
@@ -341,7 +382,7 @@ async fn run_payout_cycle(
             required,
             available,
         } => {
-            eprintln!(
+            log_warn!(
                 "Not enough coins: need {} VEIL, have {} VEIL spendable",
                 satoshis_to_veil(required),
                 satoshis_to_veil(available)
@@ -349,7 +390,7 @@ async fn run_payout_cycle(
         }
 
         PayoutOutcome::WaitingForChange { balance, spendable } => {
-            println!(
+            log_info!(
                 "Waiting for change: {} VEIL total, {} VEIL spendable now",
                 satoshis_to_veil(balance),
                 satoshis_to_veil(spendable)
@@ -390,6 +431,6 @@ async fn announce_payout(
         .send_message(http, message)
         .await
     {
-        eprintln!("Could not announce the payout in the target channel: {error}");
+        log_error!("Could not announce the payout in the target channel: {error}");
     }
 }
